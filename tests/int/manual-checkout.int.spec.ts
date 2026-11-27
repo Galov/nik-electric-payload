@@ -46,10 +46,11 @@ describe('manual checkout inventory ownership (mocked persistence)', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  function checkout({ stock = 10, quantities = [1], guest = false } = {}) {
+  function checkout({ stock = 10, quantities = [1], guest = false, published = true, unresolved = false } = {}) {
     const product = {
       id: 'product-1',
       sku: '167MI07',
+      published,
       miProductId: 123,
       stockQty: stock,
       inventory: stock,
@@ -59,7 +60,7 @@ describe('manual checkout inventory ownership (mocked persistence)', () => {
     const cart = {
       id: 'cart-1',
       currency: 'EUR',
-      items: quantities.map((quantity) => ({ product, quantity })),
+      items: quantities.map((quantity) => ({ product: unresolved ? product.id : product, quantity })),
     }
     const documents: Record<string, Record<string, unknown>> = {}
     const payload = {
@@ -159,6 +160,19 @@ describe('manual checkout inventory ownership (mocked persistence)', () => {
       expect.objectContaining({ overrideAccess: false, req }),
     )
   })
+
+  it.each([{ published: false }, { unresolved: true }])(
+    'rejects an unavailable cart product before writing anything: %j',
+    async (options) => {
+      const { request, payload, product } = checkout(options)
+      const response = await handler(request())
+      expect(response.status).toBe(409)
+      expect(JSON.stringify(await response.json())).toContain('вече не се предлага')
+      expect(payload.create).not.toHaveBeenCalled()
+      expect(payload.update).not.toHaveBeenCalled()
+      expect(product.stockQty).toBe(10)
+    },
+  )
 
   it('rejects a guest without email before writing anything', async () => {
     const { request, payload } = checkout({ guest: true })

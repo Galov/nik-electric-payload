@@ -715,16 +715,19 @@ export const syncCommittedOrderStockToIbis = async (
     }
   }
   if (!outgoing.length) return results
-  try {
-    if (!getWebhookConfig()) throw new Error('Configuration missing')
-    const body = await sendWebhook({
-      event: 'product.price_stock_updated',
-      items: outgoing.map(({ item }) => item),
-      readResults: true,
-    })
-    if (!body || body.event !== 'product.price_stock_updated' || !Array.isArray(body.items))
-      throw new Error('Invalid response')
-    for (const { item, result } of outgoing) {
+  // Each product gets its own response within the webhook timeout.
+  // Large orders must not wait for every product in a single request.
+  for (const outgoingItem of outgoing) {
+    try {
+      if (!getWebhookConfig()) throw new Error('Configuration missing')
+      const body = await sendWebhook({
+        event: 'product.price_stock_updated',
+        items: [outgoingItem.item],
+        readResults: true,
+      })
+      if (!body || body.event !== 'product.price_stock_updated' || !Array.isArray(body.items))
+        throw new Error('Invalid response')
+      const { item, result } = outgoingItem
       const matches = body.items.filter(
         (entry: Record<string, unknown> | null) =>
           entry &&
@@ -745,9 +748,9 @@ export const syncCommittedOrderStockToIbis = async (
             : matches[0].status === 'invalid'
               ? 'IBIS_INVALID'
               : 'IBIS_RESULT_UNCONFIRMED'
+    } catch {
+      outgoingItem.result.code = 'IBIS_RESPONSE_UNCONFIRMED'
     }
-  } catch {
-    for (const { result } of outgoing) result.code = 'IBIS_RESPONSE_UNCONFIRMED'
   }
   return results
 }

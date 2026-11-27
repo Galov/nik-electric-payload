@@ -1,3 +1,4 @@
+import { APIError } from 'payload'
 import type { PaymentAdapter } from '@payloadcms/plugin-ecommerce/types'
 import { resolveLineTotalForTier, resolvePriceForTier, roundCurrency } from '@/utilities/pricing'
 import { toMinorUnits } from '@/utilities/money'
@@ -85,6 +86,22 @@ export const manualAdapter = (): PaymentAdapter => ({
 
       if (!cart?.items?.length) {
         throw new Error('Количката е празна.')
+      }
+
+      const unavailableItems = cart.items.filter(
+        (item) =>
+          !item.product ||
+          typeof item.product !== 'object' ||
+          item.product.published !== true,
+      )
+
+      if (unavailableItems.length) {
+        throw new APIError(
+          'В количката има продукт, който вече не се предлага. Обновете количката и го премахнете, преди да изпратите поръчката.',
+          409,
+          undefined,
+          true,
+        )
       }
 
       const resolvedEmail = user?.email || customerEmail

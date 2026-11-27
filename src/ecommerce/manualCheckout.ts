@@ -1,4 +1,4 @@
-import { addDataAndFileToRequest, type PayloadHandler, type Plugin } from 'payload'
+import { APIError, addDataAndFileToRequest, type PayloadHandler, type Plugin } from 'payload'
 
 import { manualAdapter } from './manualAdapter'
 
@@ -26,6 +26,9 @@ const confirmManualOrder: PayloadHandler = async (req) => {
 
     return Response.json(result)
   } catch (error) {
+    if (error instanceof APIError && error.status === 409) {
+      return Response.json({ message: error.message }, { status: 409 })
+    }
     req.payload.logger.error({ err: error, msg: 'Error confirming manual order.' })
     return Response.json({ message: 'Error confirming order.' }, { status: 500 })
   }
