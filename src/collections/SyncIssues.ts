@@ -3,7 +3,10 @@ import { adminOnly } from '@/access/adminOnly'
 
 export const SyncIssues: CollectionConfig = {
   slug: 'sync-issues',
-  labels: { singular: 'Проблем със синхронизацията', plural: 'Проблеми със синхронизацията' },
+  labels: {
+    singular: 'Проблем при синхронизация на продукт от МИ',
+    plural: 'Проблеми при синхронизация на продукти от МИ',
+  },
   access: { read: adminOnly, create: () => false, update: () => false, delete: () => false },
   admin: {
     group: 'Каталог',
