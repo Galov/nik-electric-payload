@@ -109,6 +109,7 @@ const findProduct = async ({
       ? (
           await req.payload.find({
             collection: 'products',
+            req: { ...req },
             depth: 0,
             limit: 1,
             overrideAccess: true,
@@ -126,6 +127,7 @@ const findProduct = async ({
     product = (
       await req.payload.find({
         collection: 'products',
+        req: { ...req },
         depth: 0,
         limit: 1,
         overrideAccess: true,
@@ -319,6 +321,7 @@ const processWebhookItem = async ({
 
     const createdProduct = await req.payload.create({
       collection: 'products',
+      req: { ...req },
       data: nextData as any,
       depth: 0,
       draft: false,
@@ -362,6 +365,7 @@ const processWebhookItem = async ({
     await req.payload.delete({
       id: product.id,
       collection: 'products',
+      req: { ...req },
       depth: 0,
       overrideAccess: true,
     })
@@ -405,6 +409,7 @@ const processWebhookItem = async ({
   await req.payload.update({
     id: product.id,
     collection: 'products',
+    req: { ...req },
     data: nextData,
     depth: 0,
     overrideAccess: true,
@@ -424,6 +429,54 @@ const processWebhookItem = async ({
     status: 200,
     timestamp,
     updatedFields: Object.keys(nextData),
+  }
+}
+
+const isTransientWriteConflict = (error: unknown): boolean => {
+  const mongoError = error as {
+    code?: number
+    errorLabels?: string[]
+    hasErrorLabel?: (label: string) => boolean
+  } | null
+
+  return Boolean(
+    mongoError &&
+      (mongoError.code === 112 ||
+        mongoError.errorLabels?.includes('TransientTransactionError') ||
+        mongoError.hasErrorLabel?.('TransientTransactionError')),
+  )
+}
+
+const processWebhookItemWithRetry = async (
+  args: Parameters<typeof processWebhookItem>[0],
+): Promise<MicroinvestWebhookItemResult> => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await processWebhookItem(args)
+    } catch (error) {
+      const transient = isTransientWriteConflict(error)
+      if (transient && attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, 100 * attempt))
+        continue
+      }
+
+      args.req.payload.logger.error(
+        { err: error, event: args.event, index: args.index, sku: args.item?.sku, attempt },
+        'Microinvest webhook product failed.',
+      )
+
+      return {
+        event: args.event,
+        index: args.index,
+        miProductId: args.item?.id ?? args.item?.data?.id,
+        sku: args.item?.sku,
+        timestamp: args.item?.timestamp,
+        status: transient ? 503 : 500,
+        message: transient
+          ? 'Temporary write conflict. Resend this item.'
+          : 'Product processing failed. Review this item before resending.',
+      }
+    }
   }
 }
 
@@ -487,7 +540,7 @@ export const microinvestWebhook: PayloadHandler = async (req) => {
   }
 
   for (const [index, item] of payload.items.entries()) {
-    results.push(await processWebhookItem({ event: payload.event, index, item, req }))
+    results.push(await processWebhookItemWithRetry({ event: payload.event, index, item, req }))
   }
 
   if (results.some((result) => result.status < 400)) {
