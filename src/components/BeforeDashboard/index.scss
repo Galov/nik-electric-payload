@@ -7,6 +7,14 @@
     margin-bottom: base(1);
   }
 
+  &__sync-link {
+    display: block;
+    margin-top: base(0.5);
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+  }
+
   &__grid {
     display: grid;
     gap: base(1);
