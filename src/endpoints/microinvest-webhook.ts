@@ -1,4 +1,4 @@
-import type { PayloadHandler, PayloadRequest } from 'payload'
+import { APIError, type PayloadHandler, type PayloadRequest, type Where } from 'payload'
 import {
   SKIP_CATEGORY_PRODUCT_COUNT_SYNC,
   syncCategoryProductCount,
@@ -43,6 +43,7 @@ type MicroinvestWebhookItemResult = {
   status: number
   timestamp?: string
   updatedFields?: string[]
+  issueTrackingFailed?: boolean
 }
 
 const SUPPORTED_EVENTS = new Set<MicroinvestEvent>([
@@ -441,9 +442,9 @@ const isTransientWriteConflict = (error: unknown): boolean => {
 
   return Boolean(
     mongoError &&
-      (mongoError.code === 112 ||
-        mongoError.errorLabels?.includes('TransientTransactionError') ||
-        mongoError.hasErrorLabel?.('TransientTransactionError')),
+    (mongoError.code === 112 ||
+      mongoError.errorLabels?.includes('TransientTransactionError') ||
+      mongoError.hasErrorLabel?.('TransientTransactionError')),
   )
 }
 
@@ -471,12 +472,73 @@ const processWebhookItemWithRetry = async (
         miProductId: args.item?.id ?? args.item?.data?.id,
         sku: args.item?.sku,
         timestamp: args.item?.timestamp,
-        status: transient ? 503 : 500,
+        status: transient ? 503 : error instanceof APIError ? error.status : 500,
         message: transient
           ? 'Temporary write conflict. Resend this item.'
-          : 'Product processing failed. Review this item before resending.',
+          : error instanceof APIError && error.isPublic
+            ? error.message
+            : 'Product processing failed. Review this item before resending.',
       }
     }
+  }
+}
+
+const recordSyncIssue = async ({
+  result,
+  observedAt,
+  req,
+}: {
+  result: MicroinvestWebhookItemResult
+  observedAt: string
+  req: PayloadRequest
+}) => {
+  const miProductId = result.miProductId
+  const sku = result.sku?.trim()
+  if (!miProductId && !sku) return
+
+  const issueKey = miProductId ? `mi:${miProductId}` : `sku:${sku}`
+  const where: Where = {
+    and: [{ issueKey: { equals: issueKey } }, { lastResultAt: { less_than_equal: observedAt } }],
+  }
+
+  // An existing product is an expected result of a repeated create notification.
+  const resolved = result.status < 400 || (result.status === 409 && Boolean(result.productId))
+
+  const reasons: Record<number, string> = {
+    400: 'Невалидни данни за продукта.',
+    404: 'Продуктът липсва в NIK. Необходима е заявка за създаване от МИ.',
+    409: 'Конфликт с данните на съществуващ продукт.',
+    500: 'Записът на продукта е неуспешен. Проверете сървърния лог за подробности.',
+    503: 'Временният конфликт при запис остана след три опита. Необходимо е повторно изпращане.',
+  }
+  const data = {
+    issueKey,
+    sku,
+    miProductId,
+    ...(result.productId ? { product: result.productId } : {}),
+    event: result.event,
+    lastResultAt: observedAt,
+    ...(resolved
+      ? { status: 'resolved', resolvedAt: observedAt }
+      : {
+          status: 'open',
+          reason:
+            result.status === 400 && result.message
+              ? result.message
+              : reasons[result.status] || result.message || 'Неуспешна обработка на продукта.',
+          lastAttemptAt: observedAt,
+          resolvedAt: null,
+        }),
+  }
+  // Successful outcomes also keep a hidden marker so that a late, older failure
+  // cannot reopen a resolved problem. Only records with a failure appear in admin.
+
+  try {
+    await req.payload.db.upsert({ collection: 'sync-issues', where, data })
+  } catch (error) {
+    if ((error as { code?: number })?.code !== 11000) throw error
+    // A concurrent request inserted this key, or a newer failure already exists.
+    await req.payload.db.updateOne({ collection: 'sync-issues', where, data })
   }
 }
 
@@ -533,6 +595,7 @@ export const microinvestWebhook: PayloadHandler = async (req) => {
     'Microinvest webhook raw payload received.',
   )
 
+  const observedAt = new Date().toISOString()
   const results: MicroinvestWebhookItemResult[] = []
   req.context = {
     ...(req.context || {}),
@@ -540,16 +603,26 @@ export const microinvestWebhook: PayloadHandler = async (req) => {
   }
 
   for (const [index, item] of payload.items.entries()) {
-    results.push(await processWebhookItemWithRetry({ event: payload.event, index, item, req }))
+    const result = await processWebhookItemWithRetry({ event: payload.event, index, item, req })
+    results.push(result)
+    try {
+      await recordSyncIssue({ result, observedAt, req })
+    } catch (error) {
+      result.issueTrackingFailed = true
+      req.payload.logger.error(
+        { err: error, sku: result.sku, miProductId: result.miProductId },
+        'Microinvest sync issue could not be recorded.',
+      )
+    }
   }
 
   if (results.some((result) => result.status < 400)) {
     await syncCategoryProductCount(req.payload)
   }
 
-  const hasErrors = results.some((result) => result.status >= 400)
+  const hasErrors = results.some((result) => result.status >= 400 || result.issueTrackingFailed)
   const hasSuccess = results.some((result) => result.status < 400)
-  const firstErrorStatus = results.find((result) => result.status >= 400)?.status ?? 400
+  const firstErrorStatus = results.find((result) => result.status >= 400)?.status ?? 503
 
   return json(
     {

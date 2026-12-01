@@ -18,6 +18,7 @@ import path from 'path'
 import { buildConfig } from 'payload'
 import { fileURLToPath } from 'url'
 
+import { SyncIssues } from '@/collections/SyncIssues'
 import { Brands } from '@/collections/Brands'
 import { Categories } from '@/collections/Categories'
 import { ContactInquiries } from '@/collections/ContactInquiries'
@@ -82,7 +83,7 @@ export default buildConfig({
     },
     user: Users.slug,
   },
-  collections: [Users, Brands, Categories, Partners, ContactInquiries, Media, IbisOrderKeys, OrderDeliveryActions],
+  collections: [Users, Brands, Categories, Partners, ContactInquiries, Media, IbisOrderKeys, OrderDeliveryActions, SyncIssues],
   db: mongooseAdapter({
     url: process.env.DATABASE_URL || '',
   }),

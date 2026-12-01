@@ -33,6 +33,7 @@ export interface Config {
     media: Media;
     'ibis-order-keys': IbisOrderKey;
     'order-delivery-actions': OrderDeliveryAction;
+    'sync-issues': SyncIssue;
     addresses: Address;
     products: Product;
     carts: Cart;
@@ -60,6 +61,7 @@ export interface Config {
     media: MediaSelect<false> | MediaSelect<true>;
     'ibis-order-keys': IbisOrderKeysSelect<false> | IbisOrderKeysSelect<true>;
     'order-delivery-actions': OrderDeliveryActionsSelect<false> | OrderDeliveryActionsSelect<true>;
+    'sync-issues': SyncIssuesSelect<false> | SyncIssuesSelect<true>;
     addresses: AddressesSelect<false> | AddressesSelect<true>;
     products: ProductsSelect<false> | ProductsSelect<true>;
     carts: CartsSelect<false> | CartsSelect<true>;
@@ -612,6 +614,27 @@ export interface OrderDeliveryAction {
   createdAt: string;
 }
 /**
+ * Неуспешни входящи обновявания от МИ. Успешна обработка на същия артикул разрешава проблема автоматично.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "sync-issues".
+ */
+export interface SyncIssue {
+  id: string;
+  issueKey: string;
+  sku?: string | null;
+  miProductId?: number | null;
+  product?: (string | null) | Product;
+  status: 'open' | 'resolved';
+  reason?: string | null;
+  event?: string | null;
+  lastAttemptAt?: string | null;
+  lastResultAt: string;
+  resolvedAt?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
@@ -666,6 +689,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'order-delivery-actions';
         value: string | OrderDeliveryAction;
+      } | null)
+    | ({
+        relationTo: 'sync-issues';
+        value: string | SyncIssue;
       } | null)
     | ({
         relationTo: 'addresses';
@@ -938,6 +965,24 @@ export interface OrderDeliveryActionsSelect<T extends boolean = true> {
   attemptId?: T;
   reason?: T;
   previousStatus?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "sync-issues_select".
+ */
+export interface SyncIssuesSelect<T extends boolean = true> {
+  issueKey?: T;
+  sku?: T;
+  miProductId?: T;
+  product?: T;
+  status?: T;
+  reason?: T;
+  event?: T;
+  lastAttemptAt?: T;
+  lastResultAt?: T;
+  resolvedAt?: T;
   updatedAt?: T;
   createdAt?: T;
 }

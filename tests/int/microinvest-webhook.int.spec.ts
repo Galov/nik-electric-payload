@@ -31,6 +31,7 @@ function request(update: ReturnType<typeof vi.fn>) {
     context: {},
     payload: {
       logger: { error: vi.fn(), info: vi.fn() },
+      db: { upsert: vi.fn(async () => ({})), updateOne: vi.fn(async () => ({})) },
       find: vi.fn(async ({ where }) => ({
         docs: [{ id: String(where.miProductId.equals), miProductId: where.miProductId.equals }],
       })),
@@ -61,7 +62,9 @@ it('stops retrying after three attempts and returns a partial result for the who
   const response = await pending
   expect(response.status).toBe(207)
   expect(update).toHaveBeenCalledTimes(4)
-  expect((await response.json()).results.map(({ status }: { status: number }) => status)).toEqual([503, 200])
+  expect((await response.json()).results.map(({ status }: { status: number }) => status)).toEqual([
+    503, 200,
+  ])
 })
 
 it('continues after a permanent failure without retrying it', async () => {
@@ -72,5 +75,50 @@ it('continues after a permanent failure without retrying it', async () => {
   const response = await microinvestWebhook(request(update))
   expect(response.status).toBe(207)
   expect(update).toHaveBeenCalledTimes(2)
-  expect((await response.json()).results.map(({ status }: { status: number }) => status)).toEqual([500, 200])
+  expect((await response.json()).results.map(({ status }: { status: number }) => status)).toEqual([
+    500, 200,
+  ])
+})
+
+it('records missing products and resolves successful products by their stable MI ID', async () => {
+  const req = request(vi.fn().mockResolvedValue({}))
+  vi.mocked(req.payload.find)
+    .mockResolvedValueOnce({ docs: [] } as never)
+    .mockResolvedValueOnce({ docs: [] } as never)
+  const response = await microinvestWebhook(req)
+  expect(response.status).toBe(207)
+  const writes = vi.mocked(req.payload.db.upsert).mock.calls
+  expect(writes[0][0].data).toMatchObject({
+    issueKey: 'mi:1',
+    status: 'open',
+    sku: 'first',
+  })
+  expect(writes[1][0].data).toMatchObject({
+    issueKey: 'mi:2',
+    status: 'resolved',
+  })
+  expect(writes[0][0].where.and).toContainEqual({
+    lastResultAt: { less_than_equal: expect.any(String) },
+  })
+})
+
+it('handles concurrent issue insertion without inserting another issue', async () => {
+  const req = request(vi.fn().mockResolvedValue({}))
+  vi.mocked(req.payload.db.upsert).mockRejectedValueOnce({ code: 11000 })
+  const response = await microinvestWebhook(req)
+  expect(response.status).toBe(200)
+  expect(req.payload.db.updateOne).toHaveBeenCalledOnce()
+  expect(vi.mocked(req.payload.db.updateOne).mock.calls[0][0].where).toEqual(
+    vi.mocked(req.payload.db.upsert).mock.calls[0][0].where,
+  )
+})
+
+it('continues processing if the issue register is unavailable and exposes the reporting failure', async () => {
+  const update = vi.fn().mockResolvedValue({})
+  const req = request(update)
+  vi.mocked(req.payload.db.upsert).mockRejectedValueOnce(new Error('Unavailable'))
+  const response = await microinvestWebhook(req)
+  expect(response.status).toBe(207)
+  expect(update).toHaveBeenCalledTimes(2)
+  expect((await response.json()).results[0].issueTrackingFailed).toBe(true)
 })
