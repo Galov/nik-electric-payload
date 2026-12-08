@@ -8,10 +8,70 @@ vi.mock('@/collections/Categories/hooks/syncCategoryProductCount', () => ({
 }))
 
 import { microinvestWebhook } from '@/endpoints/microinvest-webhook'
+import { syncCategoryProductCount } from '@/collections/Categories/hooks/syncCategoryProductCount'
 
 beforeEach(() => {
+  vi.clearAllMocks()
   vi.stubEnv('MICROINVEST_WEBHOOK_SECRET', 'test-secret')
   vi.useFakeTimers()
+})
+
+it.each(['product.created', 'product.updated', 'product.deleted'])(
+  'acknowledges %s for a trashed MI ID without changing or restoring any product',
+  async (event) => {
+    const req = request(vi.fn())
+    req.json = async () => ({
+      event,
+      items: [{ id: 4229, sku: '171AC00OR', data: { stockQty: 5, published: true } }],
+    })
+    const deleted = {
+      id: 'deleted-product',
+      miProductId: 4229,
+      sku: '171AC00',
+      deletedAt: '2026-09-10T10:27:58.251Z',
+    }
+    vi.mocked(req.payload.find).mockResolvedValue({ docs: [deleted] } as never)
+    req.payload.create = vi.fn()
+    req.payload.delete = vi.fn()
+
+    const response = await microinvestWebhook(req)
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).results).toEqual([
+      expect.objectContaining({ status: 200, skipped: true, productId: deleted.id }),
+    ])
+    expect(req.payload.find).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ trash: true, where: { miProductId: { equals: 4229 } } }),
+    )
+    expect(req.payload.create).not.toHaveBeenCalled()
+    expect(req.payload.update).not.toHaveBeenCalled()
+    expect(req.payload.delete).not.toHaveBeenCalled()
+    expect(syncCategoryProductCount).not.toHaveBeenCalled()
+    expect(req.payload.db.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issueKey: 'mi:4229',
+          status: 'resolved',
+          reason: 'Пропуснат — продуктът е изтрит в сайта.',
+        }),
+      }),
+    )
+  },
+)
+
+it('keeps processing active products after skipping a trashed product', async () => {
+  const update = vi.fn().mockResolvedValue({})
+  const req = request(update)
+  vi.mocked(req.payload.find).mockResolvedValueOnce({
+    docs: [{ id: 'deleted', miProductId: 1, deletedAt: '2026-09-10T10:27:58.251Z' }],
+  } as never)
+  const response = await microinvestWebhook(req)
+  expect(response.status).toBe(200)
+  expect(update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: '2' }))
+  expect((await response.json()).results.map((r: { skipped?: boolean }) => !!r.skipped)).toEqual([
+    true,
+    false,
+  ])
 })
 afterEach(() => {
   vi.unstubAllEnvs()

@@ -44,6 +44,7 @@ type MicroinvestWebhookItemResult = {
   timestamp?: string
   updatedFields?: string[]
   issueTrackingFailed?: boolean
+  skipped?: boolean
 }
 
 const SUPPORTED_EVENTS = new Set<MicroinvestEvent>([
@@ -110,6 +111,8 @@ const findProduct = async ({
       ? (
           await req.payload.find({
             collection: 'products',
+            // MI identity survives both SKU changes and deletion in the site.
+            trash: true,
             req: { ...req },
             depth: 0,
             limit: 1,
@@ -269,6 +272,20 @@ const processWebhookItem = async ({
     req,
     sku: normalizedSku,
   })
+
+  if (typeof miProductId === 'number' && product?.deletedAt) {
+    return {
+      event,
+      index,
+      message: 'Пропуснат — продуктът е изтрит в сайта.',
+      miProductId,
+      productId: product.id,
+      sku: normalizedSku,
+      status: 200,
+      skipped: true,
+      timestamp,
+    }
+  }
 
   if (event === 'product.created') {
     if (product) {
@@ -519,7 +536,11 @@ const recordSyncIssue = async ({
     event: result.event,
     lastResultAt: observedAt,
     ...(resolved
-      ? { status: 'resolved', resolvedAt: observedAt }
+      ? {
+          status: 'resolved',
+          resolvedAt: observedAt,
+          ...(result.skipped ? { reason: result.message } : {}),
+        }
       : {
           status: 'open',
           reason:
@@ -616,7 +637,7 @@ export const microinvestWebhook: PayloadHandler = async (req) => {
     }
   }
 
-  if (results.some((result) => result.status < 400)) {
+  if (results.some((result) => result.status < 400 && !result.skipped)) {
     await syncCategoryProductCount(req.payload)
   }
 
