@@ -53,6 +53,9 @@ const SUPPORTED_EVENTS = new Set<MicroinvestEvent>([
   'product.deleted',
 ])
 
+// The client's MI service item is not a storefront product, regardless of its SKU.
+const EXCLUDED_MI_PRODUCT_IDS = new Set([1])
+
 const json = (body: object, init?: ResponseInit) =>
   Response.json(body, {
     headers: {
@@ -267,6 +270,19 @@ const processWebhookItem = async ({
     }
   }
 
+  if (typeof miProductId === 'number' && EXCLUDED_MI_PRODUCT_IDS.has(miProductId)) {
+    return {
+      event,
+      index,
+      message: 'Пропуснат — служебната стока е изключена от синхронизация.',
+      miProductId,
+      sku: normalizedSku,
+      status: 200,
+      skipped: true,
+      timestamp,
+    }
+  }
+
   const product = await findProduct({
     miProductId,
     req,
@@ -364,6 +380,19 @@ const processWebhookItem = async ({
   }
 
   if (!product) {
+    if (event === 'product.deleted') {
+      return {
+        event,
+        index,
+        message: 'Пропуснат — продуктът вече липсва в сайта.',
+        miProductId,
+        sku: normalizedSku,
+        status: 200,
+        skipped: true,
+        timestamp,
+      }
+    }
+
     req.payload.logger.warn(
       `Microinvest webhook received unknown product: miProductId=${miProductId ?? 'n/a'}, sku=${normalizedSku ?? 'n/a'}`,
     )

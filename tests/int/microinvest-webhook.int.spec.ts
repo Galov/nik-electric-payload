@@ -63,7 +63,7 @@ it('keeps processing active products after skipping a trashed product', async ()
   const update = vi.fn().mockResolvedValue({})
   const req = request(update)
   vi.mocked(req.payload.find).mockResolvedValueOnce({
-    docs: [{ id: 'deleted', miProductId: 1, deletedAt: '2026-09-10T10:27:58.251Z' }],
+    docs: [{ id: 'deleted', miProductId: 101, deletedAt: '2026-09-10T10:27:58.251Z' }],
   } as never)
   const response = await microinvestWebhook(req)
   expect(response.status).toBe(200)
@@ -84,7 +84,7 @@ function request(update: ReturnType<typeof vi.fn>) {
     json: async () => ({
       event: 'product.updated',
       items: [
-        { id: 1, sku: 'first', data: { stockQty: 4 } },
+        { id: 101, sku: 'first', data: { stockQty: 4 } },
         { id: 2, sku: 'second', data: { stockQty: 8 } },
       ],
     }),
@@ -114,7 +114,7 @@ it('retries a transient conflict with a fresh read and then processes the next p
 
 it('stops retrying after three attempts and returns a partial result for the whole batch', async () => {
   const update = vi.fn(async ({ id }) => {
-    if (id === '1') throw { errorLabels: ['TransientTransactionError'] }
+    if (id === '101') throw { errorLabels: ['TransientTransactionError'] }
     return {}
   })
   const pending = microinvestWebhook(request(update))
@@ -129,7 +129,7 @@ it('stops retrying after three attempts and returns a partial result for the who
 
 it('continues after a permanent failure without retrying it', async () => {
   const update = vi.fn(async ({ id }) => {
-    if (id === '1') throw new Error('Invalid unique field')
+    if (id === '101') throw new Error('Invalid unique field')
     return {}
   })
   const response = await microinvestWebhook(request(update))
@@ -149,7 +149,7 @@ it('records missing products and resolves successful products by their stable MI
   expect(response.status).toBe(207)
   const writes = vi.mocked(req.payload.db.upsert).mock.calls
   expect(writes[0][0].data).toMatchObject({
-    issueKey: 'mi:1',
+    issueKey: 'mi:101',
     status: 'open',
     sku: 'first',
   })
@@ -181,4 +181,77 @@ it('continues processing if the issue register is unavailable and exposes the re
   expect(response.status).toBe(207)
   expect(update).toHaveBeenCalledTimes(2)
   expect((await response.json()).results[0].issueTrackingFailed).toBe(true)
+})
+
+it.each(['product.created', 'product.updated', 'product.deleted'])(
+  'excludes only MI service item 1 for %s before looking up products',
+  async (event) => {
+    const req = request(vi.fn())
+    req.json = async () => ({
+      event,
+      items: [{ id: 1, sku: 'CHANGED-SKU', data: { published: true } }],
+    })
+    const response = await microinvestWebhook(req)
+    expect(response.status).toBe(200)
+    expect((await response.json()).results[0]).toMatchObject({
+      miProductId: 1,
+      skipped: true,
+      status: 200,
+    })
+    expect(req.payload.find).not.toHaveBeenCalled()
+    expect(req.payload.update).not.toHaveBeenCalled()
+    expect(syncCategoryProductCount).not.toHaveBeenCalled()
+    expect(req.payload.db.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          issueKey: 'mi:1',
+          status: 'resolved',
+          reason: expect.stringContaining('служебната стока'),
+        }),
+      }),
+    )
+  },
+)
+
+it('also excludes the service ID supplied as data.id with a blank SKU', async () => {
+  const req = request(vi.fn())
+  req.json = async () => ({ event: 'product.created', items: [{ sku: ' ', data: { id: 1 } }] })
+  const response = await microinvestWebhook(req)
+  expect(response.status).toBe(200)
+  expect((await response.json()).results[0].skipped).toBe(true)
+  expect(req.payload.find).not.toHaveBeenCalled()
+})
+
+it('acknowledges deletion of a missing product and resolves its issue', async () => {
+  const req = request(vi.fn())
+  req.json = async () => ({ event: 'product.deleted', items: [{ id: 11021220 }] })
+  vi.mocked(req.payload.find).mockResolvedValue({ docs: [] } as never)
+  req.payload.delete = vi.fn()
+  const response = await microinvestWebhook(req)
+  expect(response.status).toBe(200)
+  expect((await response.json()).results[0]).toMatchObject({ status: 200, skipped: true })
+  expect(req.payload.delete).not.toHaveBeenCalled()
+  expect(req.payload.update).not.toHaveBeenCalled()
+  expect(syncCategoryProductCount).not.toHaveBeenCalled()
+  expect(req.payload.db.upsert).toHaveBeenCalledWith(
+    expect.objectContaining({
+      data: expect.objectContaining({
+        issueKey: 'mi:11021220',
+        status: 'resolved',
+        reason: expect.stringContaining('вече липсва'),
+      }),
+    }),
+  )
+})
+
+it('still rejects creation of other products with blank SKUs', async () => {
+  const req = request(vi.fn())
+  req.json = async () => ({
+    event: 'product.created',
+    items: [{ id: 987, sku: ' ', data: { title: 'Служебна стока' } }],
+  })
+  vi.mocked(req.payload.find).mockResolvedValue({ docs: [] } as never)
+  const response = await microinvestWebhook(req)
+  expect(response.status).toBe(400)
+  expect((await response.json()).results[0]).toMatchObject({ status: 400 })
 })
