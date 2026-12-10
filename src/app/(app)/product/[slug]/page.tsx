@@ -2,7 +2,7 @@ import { Gallery } from '@/components/product/Gallery'
 import { ProductDescription } from '@/components/product/ProductDescription'
 import { RecentlyViewedProducts } from '@/components/product/RecentlyViewedProducts'
 import { RelatedProducts } from '@/components/product/RelatedProducts'
-import { buildCategoryPath } from '@/utilities/category'
+import { buildCategoryPath, getDeepestProductCategory } from '@/utilities/category'
 import { generateMeta } from '@/utilities/generateMeta'
 import {
   formatProductTitle,
@@ -97,11 +97,7 @@ export default async function ProductPage({ params }: Args) {
   if (!product) return notFound()
   const formattedProductTitle = formatProductTitle(product.title)
 
-  const primaryCategory =
-    product.categories?.find(
-      (category): category is Exclude<(typeof product.categories)[number], string> =>
-        Boolean(category && typeof category !== 'string' && category.slug && category.title),
-    ) || null
+  const primaryCategory = getDeepestProductCategory(product.categories)
   const categoryBreadcrumb = buildProductCategoryBreadcrumb(primaryCategory)
 
   const relatedProducts = await queryRelatedProducts({
