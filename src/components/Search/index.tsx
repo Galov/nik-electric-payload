@@ -112,13 +112,7 @@ export const Search: React.FC<Props> = ({
     }
   }, [])
 
-  const placeholder = useMemo(() => {
-    if (selectedCategoryTitle) {
-      return `Търси по име, марка, категория, производител, номер в ${selectedCategoryTitle}`
-    }
-
-    return 'Търси по име, марка, категория, производител, номер във всички продукти'
-  }, [selectedCategoryTitle])
+  const placeholder = 'Търси по име, марка, категория, производител, номер във всички продукти'
 
   useEffect(() => {
     setSearchInputValue(searchQuery)
@@ -282,13 +276,18 @@ export const Search: React.FC<Props> = ({
     const search = val.searchQuery as HTMLInputElement
     const newParams = new URLSearchParams(searchParams.toString())
 
-    if (search.value) {
-      newParams.set('q', search.value)
+    const query = search.value.trim()
+
+    if (query) {
+      newParams.set('q', query)
+      newParams.delete('category')
     } else {
       newParams.delete('q')
       newParams.delete('name')
       newParams.delete('sku')
     }
+
+    newParams.delete('page')
 
     router.push(createUrl('/shop', newParams))
     mobileCatalogControls?.closeSheet()

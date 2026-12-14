@@ -110,6 +110,9 @@ export const CategoryItem: React.FC<ItemProps> = ({
       mobileCatalogControls?.closeCategoryStep()
     } else {
       params.set('category', String(category.id))
+      params.delete('q')
+      params.delete('name')
+      params.delete('sku')
       mobileCatalogControls?.openCategoryStep({
         id: category.id,
         title: category.title,
