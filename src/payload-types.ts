@@ -1407,6 +1407,41 @@ export interface ContactPage {
 export interface ShopPage {
   id: string;
   /**
+   * Показва се само в каталога, над горния банер.
+   */
+  announcement?: {
+    enabled?: boolean | null;
+    /**
+     * Незадължително.
+     */
+    title?: string | null;
+    content?: {
+      root: {
+        type: string;
+        children: {
+          type: any;
+          version: number;
+          [k: string]: unknown;
+        }[];
+        direction: ('ltr' | 'rtl') | null;
+        format: 'left' | 'start' | 'center' | 'right' | 'end' | 'justify' | '';
+        indent: number;
+        version: number;
+      };
+      [k: string]: unknown;
+    } | null;
+    /**
+     * Без дата съобщението се показва веднага след включване.
+     */
+    startsAt?: string | null;
+    startsAt_tz?: SupportedTimezones;
+    /**
+     * Скрива се в посочения момент. Без дата остава до изключване.
+     */
+    endsAt?: string | null;
+    endsAt_tz?: SupportedTimezones;
+  };
+  /**
    * Добави едно или повече изображения за горния слайдър на каталога.
    */
   topBanners?:
@@ -1553,6 +1588,17 @@ export interface ContactPageSelect<T extends boolean = true> {
  * via the `definition` "shopPage_select".
  */
 export interface ShopPageSelect<T extends boolean = true> {
+  announcement?:
+    | T
+    | {
+        enabled?: T;
+        title?: T;
+        content?: T;
+        startsAt?: T;
+        startsAt_tz?: T;
+        endsAt?: T;
+        endsAt_tz?: T;
+      };
   topBanners?:
     | T
     | {

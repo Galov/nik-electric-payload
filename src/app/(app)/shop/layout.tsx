@@ -1,5 +1,6 @@
 import { Categories } from '@/components/layout/search/Categories'
 import { ShopBannerCarousel } from '@/components/shop/ShopBannerCarousel.client'
+import { CatalogAnnouncement } from '@/components/shop/CatalogAnnouncement'
 import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 import React, { Suspense } from 'react'
@@ -15,6 +16,7 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
   return (
     <Suspense fallback={null}>
       <div className="container flex flex-col gap-8 my-16 pb-4 ">
+        <CatalogAnnouncement announcement={shopPage.announcement} />
         <ShopBannerCarousel slides={topBannerSlides} />
 
         <div className="flex flex-col items-start justify-between gap-10 lg:flex-row lg:gap-4">
